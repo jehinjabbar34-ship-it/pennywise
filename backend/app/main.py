@@ -7,12 +7,12 @@ from typing import Literal, Optional
 from fastapi import FastAPI, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, EmailStr, field_validator
-from sqlalchemy import create_engine, select, delete
+from sqlalchemy import create_engine, select, delete, func
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker, Session as DB
 from sqlalchemy.exc import IntegrityError
 from pwdlib import PasswordHash
-from .models import Base, User, Session, Reset, Category, Transaction, EMI, Payment, Budget
+from .models import Base, User, Session, Reset, Category, Transaction, EMI, Payment, Budget, IncomeGoal
 
 database_url = URL.create('postgresql+psycopg', username=os.getenv('DB_USER','finance'), password=os.environ['DB_PASSWORD'], host=os.getenv('DB_HOST','db'), port=int(os.getenv('DB_PORT','5432')), database=os.getenv('DB_NAME','finance')) if 'DB_PASSWORD' in os.environ else os.getenv('DATABASE_URL','postgresql+psycopg://finance:finance@localhost:5432/finance')
 engine = create_engine(database_url)
@@ -146,11 +146,19 @@ class BudgetInput(BaseModel):
     month: str=Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')
     category: str=Field(min_length=1,max_length=80)
     amount: Decimal=Field(gt=0,le=999999999999,decimal_places=2)
+class IncomeGoalInput(BaseModel):
+    month: str=Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')
+    amount: Decimal=Field(gt=0,le=999999999999,decimal_places=2)
 class CategoryInput(BaseModel): name: str=Field(min_length=1,max_length=80)
-RESOURCES={'transactions':(Transaction,TxInput),'emis':(EMI,EMIInput),'budgets':(Budget,BudgetInput),'categories':(Category,CategoryInput)}
+RESOURCES={'income_goals':(IncomeGoal,IncomeGoalInput),'transactions':(Transaction,TxInput),'emis':(EMI,EMIInput),'budgets':(Budget,BudgetInput),'categories':(Category,CategoryInput)}
 def register(resource,model,schema):
     def create(data: schema,s: DB=Depends(db),user=Depends(current)):
-        item=model(user_id=user.id,**data.model_dump()); s.add(item)
+        item=model(user_id=user.id,**data.model_dump())
+        if model==IncomeGoal:
+            materialize(s,user)
+            item.transaction_cutoff=s.scalar(select(func.max(Transaction.id)).where(Transaction.user_id==user.id)) or 0
+            item.payment_cutoff=s.scalar(select(func.max(Payment.id)).where(Payment.user_id==user.id)) or 0
+        s.add(item)
         try: s.commit()
         except IntegrityError: s.rollback(); raise HTTPException(409,'This record already exists')
         s.refresh(item); return item
@@ -198,7 +206,12 @@ def materialize(s,user):
 @app.get('/api/data')
 def data(s:DB=Depends(db),user=Depends(current)):
     materialize(s,user)
-    return {**{key:rows(s,model,user) for key,(model,_) in RESOURCES.items()},'payments':rows(s,Payment,user),'user':public(user)}
+    result={**{key:rows(s,model,user) for key,(model,_) in RESOURCES.items()},'payments':rows(s,Payment,user),'user':public(user)}
+    result['income_goals']=[{
+        'id':goal.id,'month':goal.month,'amount':goal.amount,
+        'net_since_creation':sum((tx.amount if tx.type=='income' else -tx.amount for tx in result['transactions'] if tx.id>goal.transaction_cutoff and tx.date.strftime('%Y-%m')==goal.month),Decimal(0))-sum((p.amount for p in result['payments'] if p.id>goal.payment_cutoff and p.month==goal.month),Decimal(0))
+    } for goal in result['income_goals']]
+    return result
 @app.get('/api/transactions/export')
 def export(start:Optional[date]=None,end:Optional[date]=None,s:DB=Depends(db),user=Depends(current)):
     materialize(s,user); output=io.StringIO(); writer=csv.writer(output); writer.writerow(['Type','Amount','Date','Category','Note','Recurring'])

@@ -76,3 +76,13 @@ class Budget(Base):
     month: Mapped[str] = mapped_column(String(7))
     category: Mapped[str] = mapped_column(String(80))
     amount: Mapped[Decimal] = mapped_column(Numeric(14,2))
+
+class IncomeGoal(Base):
+    __tablename__ = 'income_goals'
+    __table_args__ = (UniqueConstraint('user_id', 'month'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    month: Mapped[str] = mapped_column(String(7))
+    amount: Mapped[Decimal] = mapped_column(Numeric(14,2))
+    transaction_cutoff: Mapped[int] = mapped_column(Integer, default=0)
+    payment_cutoff: Mapped[int] = mapped_column(Integer, default=0)

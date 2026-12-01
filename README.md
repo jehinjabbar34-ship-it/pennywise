@@ -63,3 +63,11 @@ For deployment, put the frontend behind HTTPS, set `APP_URL` to its exact public
 - `frontend/app/page.tsx`: connected dashboard, forms, charts, reports, settings and authentication.
 - `frontend/app/globals.css`: responsive interface and accessible focus styles.
 - `compose.yaml`, service Dockerfiles, `.env.example`: deployment and environment setup.
+
+## Monthly income goals
+
+Dashboard and Budgets include one private goal per month for **new net income after creation**. Existing transactions and EMI payments are excluded using server-captured record cutoffs. Progress = newly recorded income minus newly recorded expenses and EMI payments within the selected month. Backdated entries added afterward count if they belong to the goal month; changing or removing older entries does not affect the goal. Edits/deletions of newer records adjust progress. Recurring entries already due are generated before setting the starting point.
+
+A ₹2,000 goal starts at ₹0 even if the existing available balance is ₹403. Recording ₹500 income and ₹100 expenses afterward produces ₹400 progress and ₹1,600 remaining. Negative net activity increases the shortfall, and displayed progress is clamped to 0–100%. Editing the amount preserves the starting point. Remove and recreate the goal to start again. Unpaid EMI commitments are displayed separately. Goals never reserve or transfer money.
+
+Migration `003` captures the current starting point for existing goals, so those goals restart from zero when the migration runs. Previous creation-time history was not recorded and cannot be reconstructed reliably. Financial records and targets are preserved. Deploy the backend before the frontend; Render’s startup command runs `alembic upgrade head` automatically.

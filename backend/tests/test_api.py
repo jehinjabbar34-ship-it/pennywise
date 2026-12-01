@@ -60,7 +60,8 @@ def test_reset_and_recurrence(clients):
     assert a.get('/api/me').status_code==401
     assert a.post('/api/auth/reset',json={'token':'test-reset-token','password':'new-long-password'}).status_code==400
     assert a.post('/api/auth/login',json={'email':'a@example.com','password':'new-long-password'}).status_code==200
-    today=date.today()
+    from zoneinfo import ZoneInfo
+    today=datetime.now(ZoneInfo(user["timezone"])).date()
     a.post('/api/transactions',json={'type':'income','amount':10,'date':(today-timedelta(days=2)).isoformat(),'category':'Other','recurring':'daily'})
     first=a.get('/api/data').json()['transactions'];second=a.get('/api/data').json()['transactions']
     assert len(first)==len(second)==3
@@ -81,3 +82,48 @@ def test_signup_with_packaged_timezone_data(clients, timezone):
         assert client.put('/api/me',json={**profile,'timezone':'Invalid/Zone'}).status_code==422
     finally:
         zoneinfo.reset_tzpath(original); zoneinfo.ZoneInfo.clear_cache()
+
+def test_monthly_income_goal_validation_and_ownership(clients):
+    a,b=clients
+    payload={'month':'2026-12','amount':'2000.00'}
+    response=a.post('/api/income_goals',json=payload)
+    assert response.status_code==200
+    goal=response.json();url=f'/api/income_goals/{goal["id"]}'
+    assert len(a.get('/api/data').json()['income_goals'])==1
+    assert b.get('/api/data').json()['income_goals']==[]
+    assert b.put(url,json=payload).status_code==404
+    assert b.delete(url).status_code==404
+    assert a.post('/api/income_goals',json=payload).status_code==409
+    assert a.post('/api/income_goals',json={**payload,'amount':0}).status_code==422
+    assert a.post('/api/income_goals',json={**payload,'month':'2026-13'}).status_code==422
+    assert a.put(url,json={**payload,'amount':'3000.50'}).status_code==200
+    assert float(a.get('/api/data').json()['income_goals'][0]['amount'])==3000.50
+    assert a.post('/api/income_goals',json={**payload,'month':'2027-01'}).status_code==200
+    assert a.delete(url).status_code==200
+    assert len(a.get('/api/data').json()['income_goals'])==1
+
+def test_goal_counts_only_activity_created_after_start(clients):
+    a,b=clients
+    tx={'type':'income','amount':1000,'date':'2026-12-01','category':'Salary'}
+    old=a.post('/api/transactions',json=tx).json()
+    loan=a.post('/api/emis',json={'name':'Loan','amount':50,'due_day':1,'start_date':'2026-01-01'}).json()
+    a.post(f'/api/emis/{loan["id"]}/pay',json={'month':'2026-12','date':'2026-12-01'})
+    goal=a.post('/api/income_goals',json={'month':'2026-12','amount':2000}).json()
+    def net(): return float(a.get('/api/data').json()['income_goals'][0]['net_since_creation'])
+    assert net()==0
+    a.put(f'/api/transactions/{old["id"]}',json={**tx,'amount':5000})
+    assert net()==0
+    a.post('/api/transactions',json={**tx,'amount':500})
+    expense=a.post('/api/transactions',json={**tx,'type':'expense','amount':100}).json()
+    assert net()==400
+    loan2=a.post('/api/emis',json={'name':'New Loan','amount':50,'due_day':1,'start_date':'2026-01-01'}).json()
+    a.post(f'/api/emis/{loan2["id"]}/pay',json={'month':'2026-12','date':'2026-12-01'})
+    assert net()==350
+    a.put(f'/api/income_goals/{goal["id"]}',json={'month':'2026-12','amount':3000})
+    assert net()==350
+    a.delete(f'/api/transactions/{expense["id"]}')
+    assert net()==450
+    a.post('/api/transactions',json={**tx,'date':'2027-01-01','amount':900})
+    assert net()==450
+    a.post('/api/transactions',json={**tx,'type':'expense','amount':1000})
+    assert net()==-550
