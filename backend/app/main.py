@@ -12,7 +12,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker, Session as DB
 from sqlalchemy.exc import IntegrityError
 from pwdlib import PasswordHash
-from .models import Base, User, Session, Reset, Category, Transaction, EMI, Payment, Budget, IncomeGoal
+from .models import Base, User, Session, Reset, Category, Transaction, EMI, Payment, Budget, IncomeGoal, MiniGoal
 
 database_url = URL.create('postgresql+psycopg', username=os.getenv('DB_USER','finance'), password=os.environ['DB_PASSWORD'], host=os.getenv('DB_HOST','db'), port=int(os.getenv('DB_PORT','5432')), database=os.getenv('DB_NAME','finance')) if 'DB_PASSWORD' in os.environ else os.getenv('DATABASE_URL','postgresql+psycopg://finance:finance@localhost:5432/finance')
 engine = create_engine(database_url)
@@ -155,10 +155,26 @@ class BudgetInput(BaseModel):
 class IncomeGoalInput(BaseModel):
     month: str=Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')
     amount: Decimal=Field(gt=0,le=999999999999,decimal_places=2)
+class MiniGoalInput(BaseModel):
+    goal_id: int=Field(gt=0)
+    name: str=Field(min_length=1,max_length=80)
+    amount: Decimal=Field(gt=0,le=999999999999,decimal_places=2)
+    @field_validator('name')
+    @classmethod
+    def clean_name(cls,v):
+        v=v.strip()
+        if not v: raise ValueError('Enter a mini goal name')
+        return v
 class CategoryInput(BaseModel): name: str=Field(min_length=1,max_length=80)
-RESOURCES={'income_goals':(IncomeGoal,IncomeGoalInput),'transactions':(Transaction,TxInput),'emis':(EMI,EMIInput),'budgets':(Budget,BudgetInput),'categories':(Category,CategoryInput)}
+RESOURCES={'mini_goals':(MiniGoal,MiniGoalInput),'income_goals':(IncomeGoal,IncomeGoalInput),'transactions':(Transaction,TxInput),'emis':(EMI,EMIInput),'budgets':(Budget,BudgetInput),'categories':(Category,CategoryInput)}
+def validate_mini(s,user,data,exclude_id=None):
+    parent=s.scalar(select(IncomeGoal).where(IncomeGoal.id==data.goal_id,IncomeGoal.user_id==user.id).with_for_update())
+    if parent is None: raise HTTPException(404,'Income goal not found')
+    total=s.scalar(select(func.sum(MiniGoal.amount)).where(MiniGoal.goal_id==parent.id,MiniGoal.user_id==user.id,MiniGoal.id!=exclude_id)) if exclude_id is not None else s.scalar(select(func.sum(MiniGoal.amount)).where(MiniGoal.goal_id==parent.id,MiniGoal.user_id==user.id))
+    if (total or Decimal(0))+data.amount>parent.amount: raise HTTPException(422,'Mini goal targets cannot exceed the main income goal')
 def register(resource,model,schema):
     def create(data: schema,s: DB=Depends(db),user=Depends(current)):
+        if model==MiniGoal: validate_mini(s,user,data)
         item=model(user_id=user.id,**data.model_dump())
         if model==IncomeGoal:
             materialize(s,user)
@@ -172,6 +188,13 @@ def register(resource,model,schema):
         s.refresh(item); return item
     def update(id:int,data:schema,s:DB=Depends(db),user=Depends(current)):
         item=owned(s,model,id,user)
+        if model==MiniGoal:
+            if item.goal_id!=data.goal_id: raise HTTPException(422,'A mini goal cannot move to another parent')
+            validate_mini(s,user,data,id)
+        if model==IncomeGoal:
+            s.scalar(select(IncomeGoal).where(IncomeGoal.id==id,IncomeGoal.user_id==user.id).with_for_update())
+            total=s.scalar(select(func.sum(MiniGoal.amount)).where(MiniGoal.goal_id==id,MiniGoal.user_id==user.id)) or Decimal(0)
+            if data.amount<total: raise HTTPException(422,'Main target cannot be smaller than its mini goal targets')
         for k,v in data.model_dump().items(): setattr(item,k,v)
         if model==Budget and not s.scalar(select(Category).where(Category.user_id==user.id,Category.name==item.category)):
             s.add(Category(user_id=user.id,name=item.category))
@@ -180,6 +203,7 @@ def register(resource,model,schema):
         s.refresh(item); return item
     def remove(id:int,s:DB=Depends(db),user=Depends(current)):
         item=owned(s,model,id,user)
+        if model==IncomeGoal: s.execute(delete(MiniGoal).where(MiniGoal.goal_id==id,MiniGoal.user_id==user.id))
         if model==EMI: s.execute(delete(Payment).where(Payment.emi_id==id,Payment.user_id==user.id))
         if model==Transaction: s.execute(delete(Transaction).where(Transaction.source_id==id,Transaction.user_id==user.id,Transaction.date>date.today()))
         s.delete(item); s.commit(); return {'ok':True}

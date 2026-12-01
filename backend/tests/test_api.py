@@ -139,3 +139,22 @@ def test_custom_spend_limit_category(clients):
     assert a.post('/api/budgets',json={**payload,'category':'   '}).status_code==422
     assert a.put('/api/budgets/'+str(response.json()['id']),json={**payload,'category':'Travel fund'}).status_code==200
     assert 'Travel fund' in [c['name'] for c in a.get('/api/data').json()['categories']]
+
+def test_mini_goals_are_owned_and_fit_parent(clients):
+    a,b=clients
+    parent=a.post('/api/income_goals',json={'month':'2026-12','amount':1000}).json()
+    payload={'goal_id':parent['id'],'name':'First milestone','amount':600}
+    assert b.post('/api/mini_goals',json=payload).status_code==404
+    mini=a.post('/api/mini_goals',json=payload)
+    assert mini.status_code==200
+    url='/api/mini_goals/'+str(mini.json()['id'])
+    assert b.put(url,json=payload).status_code==404
+    assert b.delete(url).status_code==404
+    assert b.get('/api/data').json()['mini_goals']==[]
+    assert a.post('/api/mini_goals',json={**payload,'name':'Too much','amount':500}).status_code==422
+    assert a.post('/api/mini_goals',json={**payload,'name':'   ','amount':100}).status_code==422
+    assert a.put('/api/income_goals/'+str(parent['id']),json={'month':'2026-12','amount':500}).status_code==422
+    assert a.put(url,json={**payload,'amount':500}).status_code==200
+    assert len(a.get('/api/data').json()['mini_goals'])==1
+    assert a.delete('/api/income_goals/'+str(parent['id'])).status_code==200
+    assert a.get('/api/data').json()['mini_goals']==[]

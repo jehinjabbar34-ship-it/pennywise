@@ -86,3 +86,11 @@ class IncomeGoal(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(14,2))
     transaction_cutoff: Mapped[int] = mapped_column(Integer, default=0)
     payment_cutoff: Mapped[int] = mapped_column(Integer, default=0)
+
+class MiniGoal(Base):
+    __tablename__ = 'mini_goals'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    goal_id: Mapped[int] = mapped_column(ForeignKey('income_goals.id', ondelete='CASCADE'), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    amount: Mapped[Decimal] = mapped_column(Numeric(14,2))
