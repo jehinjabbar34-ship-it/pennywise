@@ -127,3 +127,15 @@ def test_goal_counts_only_activity_created_after_start(clients):
     assert net()==450
     a.post('/api/transactions',json={**tx,'type':'expense','amount':1000})
     assert net()==-550
+
+def test_custom_spend_limit_category(clients):
+    a,b=clients
+    payload={'month':'2026-12','amount':2000,'category':'  Weekend plans  '}
+    response=a.post('/api/budgets',json=payload)
+    assert response.status_code==200
+    assert response.json()['category']=='Weekend plans'
+    assert 'Weekend plans' in [c['name'] for c in a.get('/api/data').json()['categories']]
+    assert 'Weekend plans' not in [c['name'] for c in b.get('/api/data').json()['categories']]
+    assert a.post('/api/budgets',json={**payload,'category':'   '}).status_code==422
+    assert a.put('/api/budgets/'+str(response.json()['id']),json={**payload,'category':'Travel fund'}).status_code==200
+    assert 'Travel fund' in [c['name'] for c in a.get('/api/data').json()['categories']]

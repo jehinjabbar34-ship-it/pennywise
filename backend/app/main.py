@@ -146,6 +146,12 @@ class BudgetInput(BaseModel):
     month: str=Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')
     category: str=Field(min_length=1,max_length=80)
     amount: Decimal=Field(gt=0,le=999999999999,decimal_places=2)
+    @field_validator('category')
+    @classmethod
+    def category_name(cls,v):
+        v=v.strip()
+        if not v: raise ValueError('Enter a category name')
+        return v
 class IncomeGoalInput(BaseModel):
     month: str=Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')
     amount: Decimal=Field(gt=0,le=999999999999,decimal_places=2)
@@ -158,6 +164,8 @@ def register(resource,model,schema):
             materialize(s,user)
             item.transaction_cutoff=s.scalar(select(func.max(Transaction.id)).where(Transaction.user_id==user.id)) or 0
             item.payment_cutoff=s.scalar(select(func.max(Payment.id)).where(Payment.user_id==user.id)) or 0
+        if model==Budget and not s.scalar(select(Category).where(Category.user_id==user.id,Category.name==item.category)):
+            s.add(Category(user_id=user.id,name=item.category))
         s.add(item)
         try: s.commit()
         except IntegrityError: s.rollback(); raise HTTPException(409,'This record already exists')
@@ -165,6 +173,8 @@ def register(resource,model,schema):
     def update(id:int,data:schema,s:DB=Depends(db),user=Depends(current)):
         item=owned(s,model,id,user)
         for k,v in data.model_dump().items(): setattr(item,k,v)
+        if model==Budget and not s.scalar(select(Category).where(Category.user_id==user.id,Category.name==item.category)):
+            s.add(Category(user_id=user.id,name=item.category))
         try: s.commit()
         except IntegrityError: s.rollback(); raise HTTPException(409,'This record already exists')
         s.refresh(item); return item
