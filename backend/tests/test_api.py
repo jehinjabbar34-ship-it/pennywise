@@ -117,16 +117,24 @@ def test_goal_counts_only_activity_created_after_start(clients):
     expense=a.post('/api/transactions',json={**tx,'type':'expense','amount':100}).json()
     assert net()==400
     loan2=a.post('/api/emis',json={'name':'New Loan','amount':50,'due_day':1,'start_date':'2026-01-01'}).json()
-    a.post(f'/api/emis/{loan2["id"]}/pay',json={'month':'2026-12','date':'2026-12-01'})
-    assert net()==350
+    payment=a.post(f'/api/emis/{loan2["id"]}/pay',json={'month':'2026-12','date':'2026-12-01'}).json()
+    assert net()==400
+    assert a.put(f'/api/emis/{loan2["id"]}',json={'name':'Updated Loan','amount':500,'due_day':3,'start_date':'2026-01-01','active':False}).status_code==200
+    assert net()==400
+    assert a.delete(f'/api/payments/{payment["id"]}').status_code==200
+    assert net()==400
+    assert a.delete(f'/api/emis/{loan["id"]}').status_code==200
+    assert net()==400
+    assert a.delete(f'/api/emis/{loan2["id"]}').status_code==200
+    assert net()==400
     a.put(f'/api/income_goals/{goal["id"]}',json={'month':'2026-12','amount':3000})
-    assert net()==350
+    assert net()==400
     a.delete(f'/api/transactions/{expense["id"]}')
-    assert net()==450
+    assert net()==500
     a.post('/api/transactions',json={**tx,'date':'2027-01-01','amount':900})
-    assert net()==450
+    assert net()==500
     a.post('/api/transactions',json={**tx,'type':'expense','amount':1000})
-    assert net()==-550
+    assert net()==-500
 
 def test_custom_spend_limit_category(clients):
     a,b=clients

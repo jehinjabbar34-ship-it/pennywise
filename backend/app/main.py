@@ -243,7 +243,7 @@ def data(s:DB=Depends(db),user=Depends(current)):
     result={**{key:rows(s,model,user) for key,(model,_) in RESOURCES.items()},'payments':rows(s,Payment,user),'user':public(user)}
     result['income_goals']=[{
         'id':goal.id,'month':goal.month,'amount':goal.amount,
-        'net_since_creation':sum((tx.amount if tx.type=='income' else -tx.amount for tx in result['transactions'] if tx.id>goal.transaction_cutoff and tx.date.strftime('%Y-%m')==goal.month),Decimal(0))-sum((p.amount for p in result['payments'] if p.id>goal.payment_cutoff and p.month==goal.month),Decimal(0))
+        'net_since_creation':sum((tx.amount if tx.type=='income' else -tx.amount for tx in result['transactions'] if tx.id>goal.transaction_cutoff and tx.date.strftime('%Y-%m')==goal.month),Decimal(0))
     } for goal in result['income_goals']]
     return result
 @app.get('/api/transactions/export')
